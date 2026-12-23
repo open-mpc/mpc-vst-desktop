@@ -27,8 +27,19 @@ Needed: gcc/g++, `libx11-dev`, `xvfb`, python3 with Pillow and numpy; for Window
 - "# MORE" in `"settings"`: parameters no MPC tab shows. Decide with the user's docs: a real control gets a redrawn section, a leftover
   goes to `"hidden"`. Never hide one silently; name them in the report.
 
-## 3. Arrange it as one instrument
-Copy `build/desktop.json` next to `vst.json` and edit. In this order:
+## 3. Lay it out as a synthesizer's panel
+The draft has already been through `desktop_panel.py arrange`: no MPC pages, no Q-Link rows, controls in modules by function (docs, "A new
+layout"). It sorts by names only, so now do what a panel designer does. Copy `build/desktop.json` next to `vst.json`; read the plugin's
+manual or source for what each control really does; then edit the `"controls"` rows:
+- Is every control in the module where a player looks for it? An envelope amount belongs to what it moves, a drive to its stage.
+- Order within a module: the one turned most (cutoff, rate) first, its companions next to it, switches with the knob they switch.
+- Twins (OSC 1-3, LFO 1/2) in the same order and columns. No lone control in a wide module: join two small modules.
+- Titles and `"names"` in the plugin's own words; no name cut to something ambiguous, no two alike in one module.
+- Every switch says what its positions are. Test one with `--set key=1`.
+A plan made before this step existed: run `arrange` on it. Ask before replacing one the user edited by hand.
+
+### As drawn instead
+When the user wants the skin's own drawn arrangement (a replica), `tools/desktop_vst.sh ... --as-drawn` keeps pieces of the tabs. Then:
 1. Rows by signal flow: sources, mixer, filter, amp; then modulation; then effects, performance, output.
 2. Sections of like height in a row; stacks for low ones; twins (LFO 1 / LFO 2) side by side at one size.
 3. `"redraw"` for leftovers that look lost as artwork. Do not redraw the parts that give the plugin its look.
@@ -49,6 +60,7 @@ A plugin whose skin is the SDK's plain generated grid has no look to keep: offer
 - Keep parameter order, uid, vendor and name: a saved DAW project finds the plugin and its values by them.
 
 ## Changing the tools
-`python3 tools/test_desktop_panel.py`, then `test_vst3.sh` on a wrapper port, an SDK instrument and an SDK effect (the SDK's own
+`python3 tools/test_desktop_panel.py`, previews of a knob synth, a slider synth and a generated grid side by side (a rule that helps one
+often spoils another), then `test_vst3.sh` on a wrapper port, an SDK instrument and an SDK effect (the SDK's own
 examples do). `wrapper/panel_ui.h` is shared by both systems and the preview: no system calls in it. Docs sync:
 `docs/DESKTOP_PANEL.md`, `docs/DESKTOP_VST3.md`, this skill.

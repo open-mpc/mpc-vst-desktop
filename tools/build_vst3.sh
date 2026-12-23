@@ -9,8 +9,8 @@
 # DrumGizmo's kits); --install keeps the files already in the installed bundle's folder.
 # The editor (wrapper/vst3_editor.c: the MPC skin's tabs as one desktop panel, docs/DESKTOP_PANEL.md) is built in when the port's
 # skin has been built (build_port.sh writes <vst.json folder>/build/skin/<vendor> - VST - <name>/, or set VST3_SKIN to a skin
-# folder). The panel's layout is <vst.json folder>/desktop.json; without one, desktop_panel.py proposes one into build/ (a first
-# draft: copy it next to vst.json and edit it). On Linux it needs X11's development files (pkg-config x11).
+# folder). The panel's layout is <vst.json folder>/desktop.json; without one, desktop_panel.py proposes one into build/ and lays it
+# out as a synth's panel (DESKTOP_LAYOUT=as-drawn: keeps the tabs' artwork); a first draft: copy it next to vst.json and edit it. On Linux it needs X11's development files (pkg-config x11).
 # VST3_TARGET=windows cross-builds a 64-bit Windows bundle (<name>.vst3/Contents/x86_64-win/<name>.vst3) with mingw-w64
 # (x86_64-w64-mingw32-gcc/g++); the engine, winpthreads and the C++ runtime are linked in statically, so the DLL stands alone.
 # --install is not supported there (copy the bundle to %CommonProgramFiles%\VST3).
@@ -110,6 +110,7 @@ if [ -n "$EDITOR_CF" ]; then   # the panel, and its fonts (SIL OFL: the licence 
   if [ ! -f "$PLAN" ]; then
     PLAN="$PORT/build/desktop.json"
     python3 "$HERE/tools/desktop_panel.py" propose "$SKIN" "$PORT/build/params.h" "$PLAN"
+    [ "${DESKTOP_LAYOUT:-panel}" = as-drawn ] || python3 "$HERE/tools/desktop_panel.py" arrange "$SKIN" "$PORT/build/params.h" "$PLAN"
     echo "panel: a first draft; to change it, copy $ROOT/$PLAN next to vst.json and edit it (docs/DESKTOP_PANEL.md)"
   fi
   python3 "$HERE/tools/desktop_panel.py" build "$SKIN" "$PORT/build/params.h" "$PLAN" "$RES"

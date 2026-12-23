@@ -3,6 +3,8 @@
 
     desktop_panel.py propose <skin> <params.h> <desktop.json> [--tabs]   find the sections on every tab, write a plan to edit
                                                                  (--tabs: keep the MPC tabs as pages, for a very dense plugin)
+    desktop_panel.py arrange <skin> <params.h> <desktop.json>    lay the plan's controls out afresh as a synthesizer's panel: modules by
+                                                                 what they do, in the order the sound takes (desktop_arrange.py)
     desktop_panel.py sheet   <skin> <params.h> <out.png> [plan]  every tab with its sections outlined and named
     desktop_panel.py check   <skin> <params.h> <desktop.json>    is every control placed exactly once?
     desktop_panel.py build   <skin> <params.h> <desktop.json> <out folder>   compose: desktop.skin + images
@@ -18,6 +20,7 @@ desktop.json, the plan (keys not listed here are refused; colours are RRGGBB):
     "colors": {"bg", "panel", "ink", "dim", "accent"}   the bar, sheets and redrawn sections; proposed from the skin
     "plain": {"tab": 0, "rect": [x, y, w, h]}   a bare piece of the panel: its material fills the space between sections
     "light": 1                 how strong the one light over the whole panel is (0: evenly lit; each tab's own shading always goes)
+    "frames": "box"            around sections with "controls": "box", or "none"
     "divider": "c8c8c0"        a line between sections that come from different tabs, for a skin whose tabs draw such lines
     "rails": {"tab": 0, "top": 28, "bottom": 0, "left": 0, "right": 0}   the frame every tab repeats (wood, rack ears), in MPC
                                pixels: left out of the sections and drawn once around the whole panel
@@ -26,7 +29,11 @@ desktop.json, the plan (keys not listed here are refused; colours are RRGGBB):
                                                                     (a tab without a heading of its own: the SDK's generated grids)
                                or controls drawn afresh in the panel's colours:
                                  {"redraw": ["key", ...], "title": "LFO 1", "cols": 4}
-                               either may have "drop": ["key", ...]: controls there on purpose not taken
+                               or the skin's own knobs and switches on a new grid, with names, scales and values printed afresh:
+                                 {"controls": [["cutoff", "reso"], ["drive", null]], "title": "FILTER"}   rows of keys; null: a gap;
+                                 "a+b": values that share one display; "names": {"reso": "EMPHASIS"} other lettering;
+                                 "lines": ["1", "2"] what stands before each row; "role": what "arrange" took it for (shortens names)
+                               the first two may have "drop": ["key", ...]: controls there on purpose not taken
     "pages": [{"name": "SYNTH", "rows": [["osc", "mixer"], ["filter", ["env", "lfo"]]]}]
                                rows top to bottom, sections left to right; a list inside a row is a stack of sections
     "settings": ["key", ...]   set-once parameters, for the settings sheet (the gear); "# TEXT" is a heading
@@ -48,11 +55,12 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.environ.get("MPC_VST_PLUGINS") or os.path.join(TOOLS, "..", "mpc-vst-plugins")
 FONTS = os.path.join(PLUGINS, "tools", "html_art", "fonts")
 sys.path[:0] = [TOOLS, os.path.join(PLUGINS, "tools")]
+import desktop_arrange  # noqa: E402
 import desktop_light  # noqa: E402
 import desktop_skin  # noqa: E402
 
-PLAN_KEYS = {"view", "gap", "colors", "plain", "light", "divider", "rails", "sections", "pages", "settings", "hidden", "presets"}
-SECTION_KEYS = {"tab", "rect", "redraw", "title", "cols", "drop"}
+PLAN_KEYS = {"view", "gap", "colors", "plain", "light", "divider", "frames", "rails", "sections", "pages", "settings", "hidden", "presets"}
+SECTION_KEYS = {"controls", "names", "lines", "role", "tab", "rect", "redraw", "title", "cols", "drop"}
 SETTINGS_TAB = re.compile(r"\b(settings?|setup|config|global|system|midi|mpe|options|prefs)\b", re.I)
 PRESET_TAB = re.compile(r"\b(presets?|patch(es)?|browser?|library|programs?|banks?|sounds)\b", re.I)
 OPEN_H = 800                                       # the tallest window propose opens, in screen pixels
@@ -495,6 +503,12 @@ def trim_cheeks(art, r, page):
     return [x0 + left, r[1], x1 - right - x0 - left, r[3]]
 
 
+def save_plan(plan, path):
+    text = json.dumps(plan, indent=1)
+    text = re.sub(r"\[\s+([^\[\]{}]*?)\s+\]", lambda m: "[" + re.sub(r"\s*\n\s*", " ", m.group(1)) + "]", text)
+    open(path, "w").write(text + "\n")
+
+
 def propose(skin, params_h, out, tabs=False):
     params = read_params(params_h)
     with tempfile.TemporaryDirectory() as tmp:
@@ -543,9 +557,7 @@ def propose(skin, params_h, out, tabs=False):
         missing = [k for k in missing if k not in spare]
         if missing:       # on no tab at all, or only where no section reaches: offered as settings
             plan["settings"] += ["# MORE"] + missing
-    text = json.dumps(plan, indent=1)
-    text = re.sub(r"\[\s+([^\[\]{}]*?)\s+\]", lambda m: "[" + re.sub(r"\s*\n\s*", " ", m.group(1)) + "]", text)
-    open(out, "w").write(text + "\n")
+    save_plan(plan, out)
     print("%s: %d sections from %d tabs, %d settings, %d hidden" % (out, len(sections), len(pages), len([s for s in plan["settings"] if s[0] != "#"]), len(plan["hidden"])))
     if missing:
         print("not on any section, put under settings (\"# MORE\"): " + ", ".join(missing))
@@ -621,8 +633,8 @@ def coverage(plan, params, pages):
             unknown.append("section " + name)
             continue
         drop = {idx.get(k) for k in s.get("drop", [])}
-        if "redraw" in s:
-            for k in s["redraw"]:
+        if "rect" not in s:
+            for k in s.get("redraw") or [q for r in s["controls"] for k in r if k for q in k.split("+")]:
                 put(idx[k], name) if k in idx else unknown.append(k)
             continue
         r = s["rect"]
@@ -647,8 +659,8 @@ def load_plan(path):
     bad = set(plan) - PLAN_KEYS
     for n, s in plan.get("sections", {}).items():
         bad |= {"%s.%s" % (n, k) for k in set(s) - SECTION_KEYS}
-        if ("redraw" in s) == ("rect" in s):
-            sys.exit('%s: section %s needs either "tab" and "rect", or "redraw"' % (path, n))
+        if sum(k in s for k in ("redraw", "rect", "controls")) != 1:
+            sys.exit('%s: section %s needs one of "tab" and "rect", "controls", or "redraw"' % (path, n))
     if bad:
         sys.exit("%s: unknown keys: %s" % (path, ", ".join(sorted(bad))))
     return plan
@@ -682,6 +694,8 @@ class Out:
 
 def natural(sec, unit):
     """A section's own size in panel pixels."""
+    if "controls" in sec:
+        return sec["size"][0] * unit, sec["size"][1] * unit
     if "redraw" in sec:
         n = len(sec["redraw"])
         cols = sec.get("cols") or min(n, 4)
@@ -699,7 +713,7 @@ def layout_page(page, plan, unit, width=None):
     gap, secs = plan.get("gap", 0), plan["sections"]
     rows = [[c if isinstance(c, list) else [c] for c in r] for r in page["rows"]]
     size = {n: natural(secs[n], unit) for r in rows for c in r for n in c}
-    drawn = lambda n: "redraw" in secs[n]
+    drawn = lambda n: "rect" not in secs[n]
 
     def solve(row, W):       # a column's width is (high - fixed) / slope when it has artwork, else its own
         room, slope, fixed = W - gap * (len(row) - 1), [], []
@@ -803,10 +817,25 @@ def compose(plan, params, w, h, pages, tmp, folder):
     art = lambda t: arts[t] if t in arts else arts.setdefault(t, still(pages[t], w, h, tmp).convert("RGB"))
     rails, margin = split_rails(art(rails["tab"]), rails, rgb)
     wx, wy = margin["left"] + margin["right"], margin["top"] + margin["bottom"]
+    parts = {}
+    if any("controls" in s for s in plan["sections"].values()):
+        parts = loose_parts(pages, art, rails, rgb, lifted, params, tmp)
+        desktop_arrange.settle(parts)
+        for n, s in plan["sections"].items():
+            for k in [q for r in s.get("controls", []) for k in r if k for q in k.split("+") if q not in parts]:
+                sys.exit("%s in %s is on no MPC tab: put it in a section with \"redraw\", or in \"settings\"" % (k, n))
+            if "controls" in s:
+                s["size"] = desktop_arrange.natural(s, parts, text_width)
     # the unit (panel pixels per screen pixel) depends on the panel's width, which depends on redrawn sections: settle it
     unit = 1.5
+    fresh = all("rect" not in s for s in plan["sections"].values())       # nothing to scale: the unit is free, and the window as wide as asked
+    if fresh:
+        unit = 1.75
     for _ in range(8):
         wide = max(layout_page(p, plan, unit)[0] for p in plan["pages"])
+        if fresh:
+            wide = max(wide, view * unit - rails["left"] - rails["right"] - wx)
+            view = int(round((wide + rails["left"] + rails["right"] + wx) / unit))
         size = [layout_page(p, plan, unit, wide) for p in plan["pages"]]
         pw = wide + rails["left"] + rails["right"] + wx
         unit = pw / view
@@ -820,6 +849,29 @@ def compose(plan, params, w, h, pages, tmp, folder):
         out.add("heading", text=k[1:].strip()) if k.startswith("#") else out.add("setting", param=idx[k])
     crop = lambda t, r: art(t).crop((r[0], r[1], r[0] + r[2], r[1] + r[3]))
     pic = lambda a, size: np.stack([np.asarray(Image.fromarray(a[..., c]).resize(size, Image.LANCZOS)) for c in range(a.shape[2])], 2)
+
+    def emit(i, t, to, k):
+        """One of the skin's items at its new place."""
+        for src in {i.get("src"), i.get("on"), i.get("off")} - {None, ""} - seen:       # once: its picture without the old panel
+            seen.add(src)
+            im = load_png(tmp, src)
+            cut = im and desktop_light.cut_out(im, i["frames"] if i["kind"] == "film" else 1, crop(t, [i[q] for q in "xywh"]), rgb)
+            if cut:
+                cut.save(os.path.join(tmp, src))
+        d = {f: int(round(v)) for f, v in (("x", to(i["x"], i["y"])[0]), ("y", to(i["x"], i["y"])[1]), ("w", i["w"] * k), ("h", i["h"] * k))}
+        cond = ",".join("%d:%d" % c for c in i["cond"]) or None
+        if i["kind"] == "img":
+            out.add("img", **d, src=out.image(i["src"]), if_=cond)
+        elif i["kind"] == "film":
+            out.add("film", **d, src=out.image(i["src"]), param=i["param"], frames=i["frames"], if_=cond)
+        elif i["kind"] == "btn":
+            out.add("btn", **d, on=out.image(i["on"]), off=out.image(i["off"]), param=i["param"], id=i["id"], n=i["n"], if_=cond)
+        elif i["kind"] == "label":
+            out.add("label", **d, param=i["param"], kind_=i["lkind"], text=i["text"], just=i["just"],
+                    upper=i["upper"], colour=i["colour"], size="%g" % (float(i["size"]) * k), style=i["style"], if_=cond)
+        else:
+            out.add("hit", **d, param=i["param"], mode=i["mode"], id=i["id"], n=i["n"], if_=cond)
+
     for n, (page, (sw, sh, places)) in enumerate(zip(plan["pages"], size)):
         # the bare panel in one piece; what the tabs print on it goes on top, and one light over everything (desktop_light.py)
         flat = np.empty((PH, PW, 3), dtype=np.float32)
@@ -834,6 +886,9 @@ def compose(plan, params, w, h, pages, tmp, folder):
         for name, x, y, sw_, sh_ in places:
             sec = plan["sections"][name]
             X, Y = ox + x, oy + y
+            if "controls" in sec:
+                module(face, flat, ink, out, sec, parts, lifted, (X, Y, sw_, sh_), plan.get("frames", "box"), unit, col, emit, tmp)
+                continue
             if "redraw" in sec:
                 card(ink, (X, Y, X + sw_, Y + sh_), sec.get("title", ""), unit * .72, col)
                 redraw(out, dict(sec, ink=col["ink"]), params, idx, X, Y, sw_, sh_, unit, pages)
@@ -857,25 +912,7 @@ def compose(plan, params, w, h, pages, tmp, folder):
             for i in pages[t]["items"]:
                 if (i["kind"] == "img" and not i["cond"]) or i.get("param", -1) in drop or not in_rect(i, r):
                     continue
-                for src in {i.get("src"), i.get("on"), i.get("off")} - {None, ""} - seen:       # once: its picture without the old panel
-                    seen.add(src)
-                    im = load_png(tmp, src)
-                    cut = im and desktop_light.cut_out(im, i["frames"] if i["kind"] == "film" else 1, crop(t, [i[q] for q in "xywh"]), rgb)
-                    if cut:
-                        cut.save(os.path.join(tmp, src))
-                d = {f: int(round(v)) for f, v in (("x", X + (i["x"] - r[0]) * k), ("y", Y + (i["y"] - r[1]) * k), ("w", i["w"] * k), ("h", i["h"] * k))}
-                cond = ",".join("%d:%d" % c for c in i["cond"]) or None
-                if i["kind"] == "img":
-                    out.add("img", **d, src=out.image(i["src"]), if_=cond)
-                elif i["kind"] == "film":
-                    out.add("film", **d, src=out.image(i["src"]), param=i["param"], frames=i["frames"], if_=cond)
-                elif i["kind"] == "btn":
-                    out.add("btn", **d, on=out.image(i["on"]), off=out.image(i["off"]), param=i["param"], id=i["id"], n=i["n"], if_=cond)
-                elif i["kind"] == "label":
-                    out.add("label", **d, param=i["param"], kind_=i["lkind"], text=i["text"], just=i["just"],
-                            upper=i["upper"], colour=i["colour"], size="%g" % (float(i["size"]) * k), style=i["style"], if_=cond)
-                else:
-                    out.add("hit", **d, param=i["param"], mode=i["mode"], id=i["id"], n=i["n"], if_=cond)
+                emit(i, t, lambda x, y: (X + (x - r[0]) * k, Y + (y - r[1]) * k), k)
         if plan.get("divider"):
             tab_of = lambda q: plan["sections"][q].get("tab", -1)
             for (a, ax, ay, aw, ah), (b, bx, by, bw, bh) in zip(places, places[1:]):
@@ -912,11 +949,205 @@ def compose(plan, params, w, h, pages, tmp, folder):
     print("desktop panel: %d page(s), %d x %d, %d sections, opens %d px wide" % (len(plan["pages"]), PW, PH, sum(len(s[2]) for s in size), view))
 
 
+def text_width(text, size=11.5):
+    return ImageFont.truetype(os.path.join(FONTS, "TitilliumWeb-SemiBold.ttf"), 40).getlength(text) * size / 40
+
+
+def loose_parts(pages, art, rails, rgb, lifted, params, tmp):
+    """Every control of every tab that is shown: {key: desktop_arrange.Tile}."""
+    def load(name, film=None):
+        """A picture; a knob's without the square of old panel in it."""
+        im = load_png(tmp, name)
+        if film and im:
+            x, y, w, h = (film[q] for q in "xywh")
+            im = desktop_light.cut_out(im, film["frames"], art(t).crop((x, y, x + w, y + h)), rgb) or im
+        return im
+    out = {}
+    for t, p in enumerate(pages):
+        if not p["repeat"]:
+            if t not in lifted:
+                lifted[t] = desktop_light.lift(art(t), rails, rgb)
+            for i, tile in desktop_arrange.tiles(t, p, lifted[t][1], params, load).items():
+                out.setdefault(params[i]["key"], tile)
+    for key, tile in out.items():
+        if tile.kind == "buttons" and not tile.speaks:
+            for n, i in enumerate(tile.pictures):
+                for f in ("src", "on", "off"):
+                    im = i.get(f) and load(i[f], dict(i, frames=1))
+                    clean = desktop_arrange.unlettered(im) if im and im.width > 8 else None
+                    if clean is not None:
+                        i = tile.pictures[n] = dict(i, **{f: "clean_%s_%d_%s.png" % (key, n, f)})
+                        Image.fromarray(clean, "RGBA").save(os.path.join(tmp, i[f]))
+        if tile.bare is not None:
+            Image.fromarray(tile.bare, "RGBA").save(os.path.join(tmp, "bare_%s.png" % key))
+            tile.pictures = [dict(i, src="bare_%s.png" % key) if i["kind"] == "film" else i for i in tile.pictures]
+    return out
+
+
+def module(face, flat, ink, out, sec, parts, lifted, box, frames, unit, col, emit, tmp):
+    """A section of loose controls: frame, title, and each control with its picture moved and everything around it printed new."""
+    A = desktop_arrange
+    X, Y, W, H = box
+    ri = lambda v: int(round(v))
+    d = ImageDraw.Draw(ink)
+    face_of = lambda weight, size: ImageFont.truetype(os.path.join(FONTS, "TitilliumWeb-%s.ttf" % weight), max(9, ri(size * unit)))
+    font, small, big = face_of("SemiBold", 11.5), face_of("SemiBold", 9.5), face_of("Bold", 14.5)
+    ink_, dim = "#" + col["ink"], "#" + col["dim"]
+    title = sec.get("title", "").upper()
+    if frames == "box":
+        x0, y0, x1, y1 = X + 3 * unit, Y + 12 * unit, X + W - 3 * unit, Y + H - 2 * unit
+        d.rounded_rectangle([x0, y0, x1, y1], radius=4 * unit, outline=dim, width=max(1, ri(unit)))
+        if title:
+            tw = d.textlength(title, font=big)
+            d.rectangle([X + W / 2 - tw / 2 - 8 * unit, y0 - 2, X + W / 2 + tw / 2 + 8 * unit, y0 + 2 * unit], fill=(0, 0, 0, 0))
+    if title:
+        d.text((X + W / 2, Y + 12 * unit), title, font=big, fill=ink_, anchor="mm")
+    gw, gh, at, side = A.grid(sec, parts, None, text_width)
+    cols, rows = max(len(r) for r in sec["controls"]), len(sec["controls"])
+    gx = max(0, W / unit - 2 * A.PAD - gw) / cols          # room to spare goes between the controls, not around them
+    gy = max(0, H / unit - A.HEAD - A.FOOT - gh) / rows
+    marks = []
+    for r, line in enumerate(sec["controls"]):
+        for c, key in enumerate(line):
+            if not key:
+                continue
+            first = key.split("+")[0]
+            t = parts[first]
+            cx, cy = X + (A.PAD + at[key][0] + gx * (c + .5)) * unit, Y + (A.HEAD + at[key][1] + gy * (r + .5)) * unit
+            if c == next(n for n, q in enumerate(line) if q) and r < len(sec.get("lines", [])):
+                d.text((X + (A.PAD + 2) * unit, cy), sec["lines"][r], font=big, fill=ink_, anchor="lm")
+            k = t.k * unit
+            w, h = t.w * k, t.h * k
+            # what the tab prints right under the control: its shadow, a display's glass, a switch's plate and captions
+            m = 3 if t.kind in ("display", "field") else 0
+            x0, y0, x1, y1 = (max(0, int(t.body[0]) - m), max(0, int(t.body[1]) - m), min(1280, int(t.body[2]) + m), min(628, int(t.body[3]) + m))
+            paint, cover = (q[y0:y1, x0:x1].copy() for q in lifted[t.tab])
+            if t.glass:           # dark glass can be as dark as the panel: it is no hole
+                cover[5:-5, 5:-5] = 1
+            if t.print is not None:
+                cover *= t.print[y0:y1, x0:x1, None]
+            if t.kind == "buttons" and t.drawn and not t.speaks:             # its shadow or plate, but no scraps of the lettering beside it
+                cover *= ~desktop_arrange.grow((paint.max(2) > 1.25) & (cover[..., 0] > .1), 3, 3)[..., None]
+            if t.kind == "knob":
+                yy, xx = np.mgrid[y0:y1, x0:x1]
+                cover *= (np.hypot(xx - (t.body[0] + t.body[2]) / 2, yy - (t.body[1] + t.body[3]) / 2) < t.w * .5)[..., None]
+            if t.kind != "slider" and (cover > .05).any():
+                size = (max(1, ri((x1 - x0) * k)), max(1, ri((y1 - y0) * k)))
+                paint, cover = (np.stack([np.asarray(Image.fromarray(q[..., n]).resize(size, Image.LANCZOS)) for n in range(q.shape[2])], 2) for q in (paint, cover))
+                cover = np.clip(cover, 0, 1)
+                px, py = ri(cx + (x0 - (t.body[0] + t.body[2]) / 2) * k), ri(cy + (y0 - (t.body[1] + t.body[3]) / 2) * k)
+                area = np.s_[max(0, py):py + size[1], max(0, px):px + size[0]]
+                paint, cover = paint[max(0, -py):, max(0, -px):], cover[max(0, -py):, max(0, -px):]
+                fh, fw = face[area].shape[:2]
+                paint, cover = paint[:fh, :fw], cover[:fh, :fw]
+                face[area] = face[area] * (1 - cover) + np.maximum((flat[area] + 1) * np.maximum(paint, 0) - 1, 0) * cover
+            to = lambda a, b: (cx + (a - (t.body[0] + t.body[2]) / 2) * k, cy + (b - (t.body[1] + t.body[3]) / 2) * k)
+            for q in key.split("+"):
+                for i in parts[q].pictures + parts[q].texts:
+                    emit(i, t.tab, to, k)
+            opts = t.p["opts"] if len(t.hits) != 1 or t.kind == "knob" else []
+            ring = A.RING if t.scale else 0
+            up, down = cy - h / 2 - ring * .8 * unit, cy + h / 2 + max(ring * .5, 2) * unit
+            level = cy - A.lines_up(line, parts) * unit          # names in a row stand on one line
+            up = level if up - level < 16 * unit else up
+            if t.scale:
+                film = next(i for i in t.items if i["kind"] == "film")
+                lo, hi = A.sweep(load_png(tmp, film["src"]), film["frames"])
+                n = len(opts) if 2 <= len(opts) <= 12 else 11
+                around = len(opts) if 2 <= len(opts) <= 8 and max(len(o) for o in opts) <= 3 else 0
+                for q in range(n):
+                    a = np.radians(lo + (hi - lo) * q / (n - 1))
+                    r0, r1 = w / 2 + 2 * unit, w / 2 + (7 if q in (0, n // 2, n - 1) or opts else 5) * unit
+                    sx, sy = np.sin(a), -np.cos(a)
+                    if around:
+                        d.text((cx + sx * (r0 + 6 * unit), cy + sy * (r0 + 6 * unit)), opts[q].upper(), font=small, fill=ink_, anchor="mm")
+                    else:
+                        marks.append((cx + sx * r0, cy + sy * r0, cx + sx * r1, cy + sy * r1))
+            name = A.caption(key, t.p, sec.get("names"), sec.get("role", ""))
+            if name:
+                d.text((cx, up - 8 * unit), name, font=font, fill=ink_, anchor="mm")
+            if t.kind == "buttons" and not t.captioned and len(t.hits) == len(opts) > 1:
+                for b, o in zip(sorted(t.hits, key=lambda i: i["id"]), opts):
+                    bx, by = to(b["x"] + b["w"] / 2, b["y"] + b["h"] / 2)
+                    if t.h > t.w:
+                        d.text((cx + w / 2 + 6 * unit, by), o.upper(), font=small, fill=ink_, anchor="lm")
+                    else:
+                        d.text((bx, cy + h / 2 + 7 * unit), o.upper(), font=small, fill=ink_, anchor="mm")
+            if A.valued(t):
+                out.add("label", x=ri(cx - 45 * unit), y=ri(down), w=ri(90 * unit), h=ri(15 * unit), param=t.param, kind_="value", text="", just="c", upper=0,
+                        colour="ff" + col["dim"], size="%g" % (16 * unit), style="SemiBold")
+            for i in t.hits:
+                if t.kind in ("knob", "slider"):
+                    out.add("hit", x=ri(cx - w / 2 - 6 * unit), y=ri(cy - h / 2 - 4 * unit), w=ri(w + 12 * unit), h=ri(h + 20 * unit), param=t.param, mode=i["mode"], id=i["id"], n=i["n"])
+                else:
+                    emit(i, t.tab, to, k)
+    if marks:             # thin slanted lines: drawn large and reduced, for even edges
+        ox, oy = max(0, ri(X)), max(0, ri(Y))
+        big_ = Image.new("L", (4 * ri(W), 4 * ri(H)), 0)
+        q = ImageDraw.Draw(big_)
+        for a in marks:
+            q.line([4 * (v - (oy if n % 2 else ox)) for n, v in enumerate(a)], fill=255, width=ri(4 * unit))
+        big_ = big_.resize((ri(W), ri(H)), Image.LANCZOS)
+        layer = Image.new("RGBA", big_.size, ink_)
+        layer.putalpha(big_)
+        ink.alpha_composite(layer, (ox, oy))
+
+
+def arrange(skin, params_h, plan_path):
+    """The plan's artwork sections taken apart and laid out as a new panel; "redraw" sections, settings and the rest stay."""
+    params, plan = read_params(params_h), load_plan(plan_path)
+    idx = {p["key"]: i for i, p in enumerate(params)}
+    col = plan.get("colors", {}).get("panel", "1a1a1c")
+    rgb = tuple(int(col[i:i + 2], 16) for i in (0, 2, 4))
+    with tempfile.TemporaryDirectory() as tmp:
+        w, h, pages = read_skin(skin, tmp)
+        arts = {}
+        art = lambda t: arts[t] if t in arts else arts.setdefault(t, still(pages[t], w, h, tmp).convert("RGB"))
+        rails = dict({"tab": 0, "top": 0, "bottom": 0, "left": 0, "right": 0}, **plan.get("rails", {}))
+        parts = loose_parts(pages, art, split_rails(art(rails["tab"]), rails, rgb)[0], rgb, {}, params, tmp)
+        keys, near, home, keep, seen = [], {}, {}, {}, set()
+        for name in flat_names([r for p in plan["pages"] for r in p["rows"]]):
+            s = plan["sections"][name]
+            if "redraw" in s:
+                keep[name] = s
+                continue
+            mine = [q for r in s["controls"] for k in r if k for q in k.split("+")] if "controls" in s else \
+                [params[c["param"]]["key"] for c in sorted(controls(pages[s["tab"]]), key=lambda c: (c["y"] // 40, c["x"])) if in_rect(c, s["rect"])
+                 and params[c["param"]]["key"] not in s.get("drop", [])]
+            mine = [k for k in dict.fromkeys(mine) if k in parts and k not in seen]
+            aside = [k for k in mine if k in plan.get("settings", []) + plan.get("hidden", []) and not parts[k].hits]        # a lamp for a setting
+            mine = [k for k in mine if k not in aside]
+            seen |= set(mine)
+            for k in list(mine):             # values that share one display are one thing
+                same = [q for q in mine if q in parts and k in parts and parts[q].body == parts[k].body]
+                if len(same) > 1 and k == same[0]:
+                    mine = ["+".join(same) if q == k else q for q in mine if q not in same[1:]]
+            for k in mine:
+                near[k] = [q for q in mine if q != k]
+                home[k] = s.get("title") or (pages[s["tab"]]["name"].upper() if "tab" in s else "")
+            keys += mine
+        sections, rows = desktop_arrange.arrange(keys, parts, near, home, text_width)
+        for name, s in keep.items():
+            sections[name] = s
+            rows[-1].append(name)
+        plan["sections"], plan["pages"], plan["gap"] = sections, [{"name": "MAIN", "rows": rows}], 4
+        plan.pop("divider", None)
+        for s in sections.values():
+            if "controls" in s:
+                s["size"] = desktop_arrange.natural(s, parts, text_width)
+        pw, ph, _ = layout_page(plan["pages"][0], plan, 1)
+        for s in sections.values():
+            s.pop("size", None)
+        plan["view"] = int(-(-(pw + 40) // 20) * 20)
+    save_plan(plan, plan_path)
+    print("%s: %d controls in %d modules" % (plan_path, len(keys), sum("controls" in s for s in sections.values())))
+
+
 def redraw(out, sec, params, idx, X, Y, W, H, unit, pages):
     """A section drawn by the editor itself (panel_ui.h "widget"): a grid of controls, sharp at any zoom.
     A knob or slider the skin has a picture for keeps it, so the section looks like the rest of the panel."""
     ri = lambda v: int(round(v))
-    films = {i["param"]: i for t in pages for i in reversed(t["items"]) if i["kind"] == "film" and not i["cond"] and i["w"] <= 1.6 * i["h"]}
+    films = {i["param"]: i for t in pages for i in sorted(reversed(t["items"]), key=lambda i: i.get("frames") or 0) if i["kind"] == "film" and not i["cond"] and i["w"] <= 1.6 * i["h"]}
     keys = sec["redraw"]
     cols = sec.get("cols") or min(len(keys), 4)
     rows = -(-len(keys) // cols)
@@ -998,6 +1229,8 @@ def sheet(skin, params_h, out, plan_path=None):
 def main(a):
     if len(a) >= 4 and a[0] == "propose":
         propose(*a[1:4], tabs="--tabs" in a[4:])
+    elif len(a) == 4 and a[0] == "arrange":
+        arrange(*a[1:4])
     elif len(a) >= 5 and a[0] == "preview":
         preview(*a[1:5], a[5:])
     elif len(a) >= 4 and a[0] == "sheet":

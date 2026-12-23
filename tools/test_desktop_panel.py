@@ -57,12 +57,14 @@ def skin(folder):
     for f, c in (("on.png", "red"), ("off.png", "black")):
         Image.new("RGB", (40, 40), c).save(os.path.join(folder, f))
     Image.new("RGB", (60, 60 * 4), "white").save(os.path.join(folder, "knob.png"))
+    Image.new("RGB", (30, 120), "yellow").save(os.path.join(folder, "lever.png"))
     knob = {"actions": [{"onAction": "Mouse Down", "handler": "Q-Link"}],
             "componentsData": [part("Knob", (0, 0, 60, 60), {"filmStrip": "knob.png", "numFrames": 4})]}
     options = {"actions": [], "componentsData": [part("Button", (0, 40 * i, 100, 40), {"onImage": "on.png", "offImage": "off.png", "buttonId": i, "numButtonsInGroup": 3})
                                                  for i in range(3)]}
     tabs = {
         "MAIN": [page("main.png", frames), part("knob", (100, 200, 60, 60), {}, 0), part("knob", (300, 200, 60, 60), {}, 1),
+                 part("Image", (900, 200, 30, 60), {"image": "lever.png", "imageType": "FilmStrip", "numFrames": 2, "handleName": "Data"}, 0),
                  button((700, 200, 100, 40), 5), part("Label", (700, 200, 100, 40), {"type": "Value"}, 4),
                  part("options", (700, 240, 100, 120), {}, 4, (1, 2, 5)),
                  part("Label", (900, 300, 100, 30), {"type": "Text", "text": "WAVE"}, 0)],
@@ -95,6 +97,7 @@ def main():
         hits = {(i["param"], i["mode"]) for i in items if i["kind_"] == "hit"}
         assert hits == {("0", "drag"), ("1", "drag"), ("2", "drag"), ("3", "drag"), ("4", "menu")}, "the drawn list is a menu now: %s" % hits
         assert any(i["kind_"] == "label" and i["text"] == "WAVE" and i["param"] == "-1" for i in items), "printed text stays text"
+        assert any(i["kind_"] == "film" and i["param"] == "0" and i["frames"] == "2" for i in items), "a filmstrip image follows its parameter"
         size = next(i for i in items if i["kind_"] == "size")
         for i in items:
             if i["kind_"] in ("hit", "film", "label"):
@@ -138,11 +141,46 @@ def main():
         dp.build(s, h, os.path.join(tmp, "black.json"), os.path.join(tmp, "black"))
         assert np.asarray(Image.open(os.path.join(tmp, "black", "panel1.png")).convert("L")).max() > 150
 
+        # the new layout: controls sorted by what they do, each on the panel once, the MPC's sections gone
+        fresh = os.path.join(tmp, "fresh.json")
+        json.dump(plan, open(fresh, "w"))
+        dp.arrange(s, h, fresh)
+        new = json.load(open(fresh))
+        placed = [k for q in new["sections"].values() for r in q["controls"] for k in r if k]
+        assert sorted(placed) == sorted(["cutoff", "reso", "attack", "decay", "wave"]), placed
+        assert ["attack", "decay"] in [[k for r in q["controls"] for k in r] for q in new["sections"].values()], new["sections"]
+        assert any({"cutoff", "reso"} <= {k for r in q["controls"] for k in r} and q["title"] == "FILTER" for q in new["sections"].values()), new["sections"]
+        assert new["settings"] == plan["settings"] and new["hidden"] == plan["hidden"]
+        dp.build(s, h, fresh, os.path.join(tmp, "fresh"))
+        films = [dict(f.partition("=")[::2] for f in l.split("\t")[1:]) for l in open(os.path.join(tmp, "fresh", "desktop.skin")) if l.startswith("film\t")]
+        assert sorted(int(f["param"]) for f in films) == [0, 1, 2, 3] and len({f["w"].strip() for f in films}) == 1, "every knob once, all at one size: %s" % films
+        for n, f in enumerate(films):
+            for g in films[:n]:
+                assert any(abs(int(f[a]) - int(g[a])) >= int(f[b]) for a, b in ("xw", "yh")), "no two overlap"
+        dp.arrange(s, h, fresh)
+        assert json.load(open(fresh)) == new, "arranging twice changes nothing"
+
+        # which module, from the names plugins use
+        import desktop_arrange as da
+        for key, want in (("osc1_range", "osc"), ("osc1_volume", "mixer"), ("filter_attack", "fenv"), ("loudness_decay", "aenv"), ("lfo2_rate", "lfo2"),
+                          ("emphasis", "filter"), ("glide", "ctl"), ("volume", "out"), ("rnd_go", "random"), ("arp_mode", "arp"), ("xyzzy", None)):
+            got = da.role(key)
+            assert (got and got[0]) == want, (key, got)
+        grid = [k + n for k in ("osc1_", "osc2_") for n in ("range", "wave")] + ["osc_mod"]
+        assert da.family(grid) == ([["osc1_range", "osc1_wave"], ["osc2_range", "osc2_wave"]], ["osc_mod"], [1, 2]), da.family(grid)
+
+        def named(names):
+            return {n: type("T", (), {"p": {"name": n}, "kind": "knob"}) for n in names}
+        two = named([a + b for a in ("A ", "B ") for b in ("Steps", "Pitch", "Pan")])
+        assert da.rings(list(two), two) == ([["A Steps", "A Pitch", "A Pan"], ["B Steps", "B Pitch", "B Pan"]], ["A", "B"])
+        two = named([a + b for a in ("L1 ", "L2 ") for b in ("Rate", "Shape", "Pitch")])
+        assert da.rings(list(two), two) is None, "LFOs are modules of their own"
+
         # redrawn sections, and a page per tab
         plan["sections"]["env"] = {"redraw": ["attack", "decay"], "title": "ENVELOPE", "cols": 2}
         json.dump(plan, open(plan_path, "w"))
         dp.build(s, h, plan_path, out)
-        assert open(os.path.join(out, "desktop.skin")).read().count("\nfilm\t") == 4, "redrawn knobs keep the skin's own picture"
+        assert open(os.path.join(out, "desktop.skin")).read().count("\nfilm\t") == 5, "redrawn knobs keep the skin's own picture"
         dp.propose(s, h, plan_path, tabs=True)
         assert [p["name"] for p in json.load(open(plan_path))["pages"]] == ["MAIN", "ENV"]
     print("ok")

@@ -11,7 +11,7 @@ tools/desktop_vst.sh <SDK project> --test --windows       # a plugin made with t
 
 | On the MPC | On the desktop |
 |---|---|
-| tabs | sections of one panel, in reading order, scaled to fill its rows |
+| tabs | modules of one panel, in the order the sound takes (or, `--as-drawn`, pieces of the tabs' artwork) |
 | the frame every tab repeats (wood, rack ears), the plugin's name | once, around the whole panel; the name goes in the bar |
 | a SETTINGS / SETUP / MIDI / MPE tab | the settings sheet behind the bar's right-hand button, with the window size (75-200 %) |
 | a PRESETS / BROWSER tab, a drawn keyboard | the preset bar: previous, next, a searchable list, Save, delete |
@@ -39,6 +39,36 @@ python3 $P preview $SKIN $H desktop.json panel.png    # the window; --show setti
 
 A build stops when a parameter is placed nowhere: put it in a section, `"settings"`, or `"hidden"` if it is left out on purpose.
 
+## A new layout
+
+A tab holds what fits 1280 x 628 and one row of Q-Links, so a filter may be spread over two tabs, and an unrelated knob fills a hole. On
+a computer none of that applies. `arrange` (2026-12-23, offline) therefore drops the tabs' layout and lays every control out again:
+
+```sh
+python3 $P arrange $SKIN $H desktop.json          # rewrites the plan: "controls" sections instead of pieces of artwork
+```
+
+`build_vst3.sh` does it by itself for a plugin without a `desktop.json`. `tools/desktop_vst.sh ... --as-drawn` keeps the artwork's
+own arrangement, for a skin whose drawn panel is the point (a replica).
+
+1. **Loose parts.** Each knob, slider, switch and display is taken off its tab as a picture. Names, scales and values are printed new, in
+   one hand; a switch whose captions are printed inside its touch area keeps them. Knobs get one size, and a second for those the skin
+   draws larger.
+2. **Modules by what a control does**, read from its key and name (`ROLES` in `tools/desktop_arrange.py`): oscillators, mixer, wavefolder,
+   filter, envelopes and amp in the upper band; LFOs, controllers, voices, arpeggio, effects, stereo and output below. A name that says
+   nothing goes with the controls it stood beside on the MPC.
+3. **Order inside a module.** OSC 1-3 are rows with the same columns; a mixer has a column per source, level above switch; A D S R stay in
+   order; knobs stand above switches; rings, operators and the like (A Steps, B Steps ...) become a table.
+4. **The page.** The number of rows is chosen so that the window comes out about 1.85 : 1 with little empty space.
+
+It is a draft from names, so look at it and correct it in the plan: move keys between rows and sections (`null` leaves a gap), change
+a `"title"`, or a control's lettering with `"names": {"filter_emphasis": "EMPHASIS"}`. `"role"` only shortens names ("LFO1 Rate" is RATE
+in the LFO 1 module). Known limits: a three-way switch may lose a caption that stood outside its touch area; a drawn connecting line
+between controls is not carried over; purely decorative artwork is left behind.
+
+Tried on two knob synths, a slider synth and three SDK examples: every control looks different in each of its positions, and the Linux and
+Windows (Wine) tests pass (2026-12-23). Not in a DAW yet.
+
 ## One panel, one light
 
 Every MPC tab is a finished picture with its own light: bright at its top left, dark in its far corner, a shadow along the frame. Side
@@ -57,7 +87,7 @@ A metal strip that only some tabs have at the side is left out, and the bare ban
 Controls keep the light they were drawn with; that fits when it comes from the top left, as it mostly does. A skin lit from another side
 needs its knobs drawn again.
 
-What makes a merged panel read as one instrument:
+What makes a merged panel read as one instrument (for `--as-drawn`; the first four hold for any layout):
 
 - **One scale.** Knobs of the same kind should end up about the same size. Give rows sections of similar height, and put two low
   sections in a stack (`["filter", ["env", "lfo"]]`) rather than one in a tall row.
@@ -95,7 +125,8 @@ the unchanged plugin through its own VST2 entry, as MPC does.
 | File | What |
 |---|---|
 | `tools/desktop_vst.sh` | everything below in one command |
-| `tools/desktop_panel.py` | propose, sheet, check, preview, build |
+| `tools/desktop_panel.py` | propose, arrange, sheet, check, preview, build |
+| `tools/desktop_arrange.py` | controls as loose parts; which module, which row, which order |
 | `tools/desktop_light.py` | one surface and one light for the whole panel |
 | `tools/desktop_skin.py` | reads `TUI.json` into a flat list |
 | `tools/sdk_vst.py`, `adapters/sdk/` | SDK plugin -> port |
