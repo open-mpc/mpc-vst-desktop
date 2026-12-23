@@ -1,7 +1,8 @@
-/* The VST3 ABI, hand-written from the published interface definitions for Linux (no COM compatibility: plain big-endian
- * IIDs, tresult kNoInterface = -1, natural struct alignment). Only what wrapper/vst3_wrap.c and tools/vst3_host_test.c use.
- * No Steinberg SDK in this repository. Every interface starts with FUnknown's three slots; an object's first member is its
- * vtable pointer. */
+/* The VST3 ABI, hand-written from the published interface definitions for 64-bit Linux and Windows. Only what wrapper/vst3_wrap.c
+ * and tools/vst3_host_test.c use. No Steinberg SDK in this repository. Every interface starts with FUnknown's three slots; an
+ * object's first member is its vtable pointer.
+ * Windows is COM compatible there: an interface ID's first 8 bytes are in GUID order (a uint32 and two uint16, little-endian) and
+ * the error codes are the HRESULTs. Checked against pluginterfaces/base/funknown.h and fplatform.h, 2026-12-23. */
 #ifndef MPC_VST3_ABI_H
 #define MPC_VST3_ABI_H
 #include <stdint.h>
@@ -10,9 +11,18 @@ typedef int32_t tresult;
 typedef uint8_t TUID[16];
 typedef uint16_t char16;
 typedef char16 String128[128];
+#ifdef _WIN32
+#define kNoInterface ((tresult)0x80004002)
+#define kInvalidArgument ((tresult)0x80070057)
+#define kNotImplemented ((tresult)0x80004001)
+enum { kResultOk = 0, kResultFalse = 1 };
+#define IID(a, b, c, d) { (a) & 255, ((a) >> 8) & 255, ((a) >> 16) & 255, (a) >> 24, ((b) >> 16) & 255, (b) >> 24, (b) & 255, ((b) >> 8) & 255, \
+                          (c) >> 24, ((c) >> 16) & 255, ((c) >> 8) & 255, (c) & 255, (d) >> 24, ((d) >> 16) & 255, ((d) >> 8) & 255, (d) & 255 }
+#else
 enum { kNoInterface = -1, kResultOk = 0, kResultFalse = 1, kInvalidArgument = 2, kNotImplemented = 3 };
 #define IID(a, b, c, d) { (a) >> 24, ((a) >> 16) & 255, ((a) >> 8) & 255, (a) & 255, (b) >> 24, ((b) >> 16) & 255, ((b) >> 8) & 255, (b) & 255, \
                           (c) >> 24, ((c) >> 16) & 255, ((c) >> 8) & 255, (c) & 255, (d) >> 24, ((d) >> 16) & 255, ((d) >> 8) & 255, (d) & 255 }
+#endif
 static const TUID iid_FUnknown = IID(0x00000000u, 0x00000000u, 0xC0000000u, 0x00000046u);
 static const TUID iid_IPluginBase = IID(0x22888DDBu, 0x156E45AEu, 0x8358B348u, 0x08190625u);
 static const TUID iid_IPluginFactory = IID(0x7A4D811Cu, 0x52114A1Fu, 0xAED9D2EEu, 0x0B43BF9Fu);
@@ -181,7 +191,7 @@ typedef struct {
     uint32_t (*getProcessContextRequirements)(void *self);
 } CtxReqVtbl;
 
-/* ---- editor (IPlugView on X11) ---- */
+/* ---- editor (IPlugView; IRunLoop and the handlers are Linux only) ---- */
 static const TUID iid_IPlugView = IID(0x5BC32507u, 0xD06049EAu, 0xA6151B52u, 0x2B755B29u);
 static const TUID iid_IPlugFrame = IID(0x367FAF01u, 0xAFA94693u, 0x8D4DA2A0u, 0xED0882A3u);
 static const TUID iid_IEventHandler = IID(0x561E65C9u, 0x13A0496Fu, 0x813A2C35u, 0x654D7983u);

@@ -1,5 +1,5 @@
 /* Opens the editor of OpenMPC Host.vst3 in a window, saves a BMP of each tab. view_test <module.vst3> <out prefix> */
-#include "vst3_abi.h"
+#include "../mpc-vst-plugins/wrapper/vst3_abi.h"   /* the plain header: this file swaps the IDs itself (com()); this repo's own is already in COM order */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
