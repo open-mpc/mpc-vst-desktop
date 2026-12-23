@@ -2,8 +2,9 @@
 
 MPC OS plugins (VST2 for Akai MPC/Force standalone devices) on a desktop DAW:
 
-1. **Rebuild from source as a VST3** (`tools/build_vst3.sh`, `wrapper/vst3_wrap.c`, skin editor `wrapper/vst3_editor.c`):
-   `docs/DESKTOP_VST3.md`.
+1. **Rebuild from source as a VST3** (`tools/desktop_vst.sh`, `tools/build_vst3.sh`, `wrapper/vst3_wrap.c`), SDK plugins too:
+   `docs/DESKTOP_VST3.md`. Its window, an MPC skin's tabs as one panel under one light: `docs/DESKTOP_PANEL.md`, skill
+   `.claude/skills/mpc-vst-desktop`.
 2. **Host the released armv7/aarch64 `.so` unchanged** under an ARM JIT (dynarmic) with an ELF loader and libc thunks:
    `docs/MPC_HOST.md`, prototype in `poc/mpc_host/`.
 3. **OpenMPC Host**: one VST3 hosting the released plugins (skin editor, Q-Links, Plugin Manager on a simulated MPC), `vst3host/`:
