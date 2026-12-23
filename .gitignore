@@ -3,3 +3,4 @@ poc/mpc_host/build-win/
 dist/
 vst3host/build/
 vst3host/build-win/
+__pycache__/

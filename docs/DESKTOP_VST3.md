@@ -1,6 +1,6 @@
 # Desktop VST3 build
 
-> Moved from mpc-vst-plugins on 2026-11-06. Paths to `docs/NOTES.md`, `docs/CATALOG.md`, `docs/EMULATOR_PORTS.md`, `tools/build_port.sh`, `tools/gen_vst.py`, `tools/studio.py`, `wrapper/engine.h`, `wrapper/vst2_wrap.c`, `adapters/` and `poc/<probe>/` are in that repo: the `mpc-vst-plugins/` submodule here.
+> Moved from mpc-vst-plugins on 2026-11-06. Paths to `docs/NOTES.md`, `docs/CATALOG.md`, `docs/EMULATOR_PORTS.md`, `tools/build_port.sh`, `tools/gen_vst.py`, `tools/studio.py`, `wrapper/engine.h`, `wrapper/vst2_wrap.c`, `adapters/` (but `adapters/sdk`) and `poc/<probe>/` are in that repo: the `mpc-vst-plugins/` submodule here.
 
 Any port built from a `vst.json` with the generic wrapper can also be built as a VST3 plugin for a desktop DAW on Linux,
 from the same engine and parameters. This is for local use beside the device build: MPC OS loads only VST2
@@ -14,7 +14,7 @@ tools/test_vst3.sh <port>/vst.json              # offline test under ASan/UBSan 
 ```
 
 Build the port's skin first with `tools/build_port.sh` (it writes `build/skin/`), or set `VST3_SKIN` to a built skin folder.
-The plugin window then shows that skin (below). Without a skin it has no editor, and the DAW shows its generic parameter view.
+The plugin window then shows it as one panel ([DESKTOP_PANEL.md](DESKTOP_PANEL.md)). Without a skin it has no editor, and the DAW shows its generic parameter view.
 
 It uses the host's `gcc`/`g++`, with no Docker, and builds for the machine it runs on (x86_64 or aarch64 Linux). Ports with
 their own hand-written wrapper, or no `params`/`build.sources` in `vst.json`, are not covered.
@@ -28,24 +28,28 @@ their own hand-written wrapper, or no `params`/`build.sources` in `vst.json`, ar
 
 ![Chordsmith in Reaper: the PLAY page](images/desktop-vst3/reaper-chordsmith.png)
 
-## Windows (prepared, 2026-10-31, offline under Wine only)
+**Since 2026-12-23 the window is one desktop panel** instead of MPC's pages behind a tab strip, on Linux and Windows, and plugins
+made with the MPC Plugin Builder SDK build too: [DESKTOP_PANEL.md](DESKTOP_PANEL.md) (`tools/desktop_vst.sh` does it in one go). The
+Reaper pictures above show the older window. The new one is tested offline only (below), not yet in a DAW.
+
+## Windows (offline under Wine only)
 
 `VST3_TARGET=windows tools/build_vst3.sh <port>/vst.json` cross-builds a 64-bit Windows bundle,
 `<name>.vst3/Contents/x86_64-win/<name>.vst3`, with mingw-w64 (`x86_64-w64-mingw32-gcc`). The DLL is static (engine, winpthreads
 and the C++ runtime), exports `GetPluginFactory`, `InitDll` and `ExitDll`, and `plugin_dir.h` finds its folder with
 `GetModuleFileName`. `VST3_TARGET=windows tools/test_vst3.sh <port>/vst.json` builds the same and runs `vst3_host_test.c`
-(built for Windows) under Wine: factory, parameters, audio at three rates, state.
+(built for Windows) under Wine: factory, parameters, audio at three rates, state, and the plugin window.
 
-What is not done:
-
-- **Not run on a real Windows host or DAW.** Wine passes the test with `poc/uiprobe`; nobody has loaded a bundle in a
-  Windows DAW yet. Copy the bundle to `C:\Program Files\Common Files\VST3`. `--install` is Linux-only.
-- **No editor.** `vst3_editor.c` is X11 + cairo + FreeType; a DAW shows its generic parameter view. A Windows editor needs a
-  `"HWND"` platform type view and a window/paint layer in place of the X11 one (cairo's win32 surface, or GDI), and cairo and
-  FreeType built for mingw (not packaged here). The skin loading and drawing code is platform-neutral and can stay.
-- **Engines are POSIX code.** The wrapper builds, but an engine that includes `dlfcn.h`, `unistd.h`, ALSA or similar
-  (the Maschine engine does) needs those parts guarded for `_WIN32` first. Self-contained engines such as the probes build as is.
-- No installer or catalog entry for Windows binaries.
+- **Interface IDs (fixed 2026-12-23).** VST3 on Windows uses COM's GUID byte order for interface IDs and HRESULT error codes. The
+  hand-written ABI had the Linux layout on both, so no bundle built before this date can load in a Windows DAW; the Wine test shares
+  the header and passed. The test now checks an ID against the compiler's own GUID layout. (The OpenMPC Host swaps the IDs itself, over the header in
+  mpc-vst-plugins, and is not affected.)
+- **Not run on a real Windows host or DAW yet.** Copy the bundle to `C:\Program Files\Common Files\VST3`. `--install` is Linux-only.
+- **Engines are POSIX code.** An engine that includes `dlfcn.h`, `unistd.h`, ALSA or similar (the Maschine engine does) needs those
+  parts guarded for `_WIN32` first. A library built per system (Rust, say) goes in `build.libs_windows`.
+- **Wine and the environment.** On one CI-like container Wine crashed at start ("free(): invalid pointer") from the shell's own
+  variables; `test_vst3.sh` therefore starts it with a clean environment.
+- No installer or catalog entry for Windows binaries. macOS: no bundle and no window (nothing here to build or test it with).
 
 ## How it maps onto VST3
 
@@ -67,7 +71,9 @@ repository.
   - Text readouts (`"display": "string"`) are read-only parameters whose text is the engine's.
   - Host changes are applied in `process()` at the block start.
   - Values the engine changes by itself go back to the host through `outputParameterChanges`. That covers presets,
-    `display_rev`, `mpc_engine_changed`, CC-mapped parameters and momentary releases.
+    `display_rev`, `mpc_engine_changed`, CC-mapped parameters and momentary releases. A value the host just set is not
+    sent back (the engine's read-back is recorded, so its rounding is not a change), and `display_rev` is read every
+    `DISPLAY_REV_MS` (default 100), as in the VST2 build (2026-12-01, #1287).
 - **Bypass.** A bypass parameter is added. A bypassed effect outputs its input, delayed by the same latency, so switching
   never shifts timing. A bypassed instrument goes silent. The engine keeps running either way.
 - **Presets.** `vst.json` `"presets"` become a program-change parameter. `"programs"` ports keep their own preset
@@ -89,36 +95,19 @@ repository.
   (`<Name>.vst3/Contents/x86_64-linux/<subdir>`), where its engine looks for data such as DrumGizmo's kits. `--install` keeps
   the files already in the installed bundle's folder.
 
-## The editor: the MPC skin in the plugin window
+- **SDK plugins** (`"adapter": "sdk"`): float audio (`ENGINE_FLOAT`) and the plugin's own value texts (`ENGINE_TEXT`); see
+  DESKTOP_PANEL.md.
 
-`wrapper/vst3_editor.c` draws the port's built skin in the plugin window: the same skin the device shows. It reads values
-and text from the engine, as the device does. It is built in when the port's skin has been built and cairo, FreeType and
-X11 are installed (`pkg-config cairo freetype2 x11`).
+## The editor
 
-- **Skin.** `tools/desktop_skin.py` flattens `TUI.json` into `Contents/Resources/skin/desktop.skin`: one line per image,
-  filmstrip, button, label and touch area, in drawing order. It copies the images next to it, and the build adds the
-  Titillium Web fonts with their licence (SIL OFL). Items are drawn as `tools/studio.py preview` draws them:
-  - filmstrip frames
-  - on/off button images
-  - `IndexedEnabling` panels and popups
-  - value labels, which show the engine's text; name labels show the engine's name for a `dynamic_name` parameter
-- **Pages.** MPC puts page tabs on its function keys; here a strip above the page holds them. The window is the page
-  (1280 x 628) plus the 44 px strip, and resizes keeping that shape.
-- **Mouse.** A click is a touch:
-  - buttons and list options pick their option
-  - toggles flip
-  - momentary buttons are held while pressed
-  - knobs and sliders drag vertically (300 px for the whole range, in steps for stepped parameters)
-  - the wheel nudges a control
-  - a popup field opens its list; picking an option closes it
-- **Host.** It is an X11 view (`X11EmbedWindowID`) in a child window of the host's, with its own X connection. Events and a
-  33 ms redraw timer go through the host's `IRunLoop`, as the VST3 rule on Linux requires.
-  - Edits reach the host as `beginEdit`/`performEdit`/`endEdit`, so they are automatable and undoable.
-  - Read-only parameters and popup flags are kept by the plugin: a click on one is applied in the next `process()`.
-  - With no run loop, a thread of the plugin's own runs events and redraws, and all edits go through `process()`.
-  - The page is redrawn only when what it shows has changed.
-- **Not on the desktop:** the Q-Link knobs and pads, and anything an engine draws straight onto MPC's screen (the Tuner's
-  needle; its page shows "NO MPC SCREEN ON THE DESKTOP").
+The window, its layout file, the preset bar and the settings sheet: [DESKTOP_PANEL.md](DESKTOP_PANEL.md). How it sits in a host:
+
+- `wrapper/panel_ui.h` draws into memory and handles the mouse and keys. It uses no system library, so the picture is the same on
+  every system. `wrapper/vst3_editor.c` puts it in a child window of the host's: X11 (`X11EmbedWindowID`) or Win32 (`HWND`).
+- On Linux, events and a 33 ms timer go through the host's `IRunLoop`, as VST3 requires; without one, a thread of the plugin's own.
+- Edits reach the host as `beginEdit`/`performEdit`/`endEdit`, so they are automatable and undoable. What the host cannot make goes
+  to the next `process()`, or straight to the engine when the host has not called it for 300 ms.
+- Not on the desktop: the Q-Link knobs and pads, and anything an engine draws straight onto MPC's screen.
 
 ## Testing
 
@@ -133,12 +122,10 @@ X11 are installed (`pkg-config cairo freetype2 x11`).
 - that picking a program reads back and moves parameters
 - that CC 1 and pitch bend are mapped, and the readouts after them are printed
 - that a parameter set through `process()` survives `getState`/`setState` into a second instance
-- the editor: `createView`, the X11 platform type, its size and the shape it keeps when resized
-- the editor in a real X11 window that is never mapped (nothing shows on screen), when `DISPLAY` is set:
-  - a fake host frame supplies an `IRunLoop`
-  - the test clicks a page tab, then a list option on that page
-  - the click must reach the host as one `beginEdit`/`performEdit`/`endEdit`, and the value must move once `process()` runs
-  - `removed()` must unregister from the run loop and destroy the window
+- the editor: `createView`, the platform type, its size and the shape it keeps when resized
+- the editor in a real window that is never shown (X11 when `DISPLAY` is set; Win32 under Wine): a click on an option, a knob drag,
+  double-click to the default, a held button, a preset saved, called back and deleted, a resize to 150 %, edits while the host is
+  idle, and that `removed()` leaves nothing behind
 
 `--shots <dir>` also writes every page as the editor draws it to `<dir>/page<N>.png`, after the audio and MIDI tests so
 readouts show something. Use it to look over a skin without a DAW.
@@ -170,3 +157,7 @@ Results on 2026-10-30, offline (x86_64, gcc 15):
 - **Reaper 7.82, Linux (Hyprland, Reaper under Xwayland), 2026-10-30:** Keyscope, Stompbox, Groover, Chordsmith, DrumGizmo and
   the Tuner each loaded from `~/.vst3`, and their windows opened and drew their skins. A tiled window scaled the page up.
   Nothing was clicked in Reaper; mouse input is covered by the offline window test only.
+- **The desktop panel, 2026-12-23, offline (x86_64):** all pass under ASan/UBSan on Linux, and on Windows under Wine: JN-106 and Maze
+  Voice (wrapper ports), Model-72 (SDK, Rust engine), Maze Voice 2, SimpleSynth, Orbit and StereoDelay (SDK). `poc/uiprobe`, `songpos`,
+  `selfset`, `chunktest`, `steptest` and `revtest` pass on Linux. `poc/wrapopts` cannot load as a VST3 (its engine refuses the first
+  call on purpose), before this change too.

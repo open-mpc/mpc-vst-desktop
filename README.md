@@ -4,7 +4,7 @@ MPC OS plugins on a desktop DAW. Two methods, one repo:
 
 | | How | Status |
 |---|---|---|
-| **Rebuild as VST3** | Build a port from [mpc-vst-plugins](https://github.com/open-mpc/mpc-vst-plugins) source as a VST3, with its MPC skin as the plugin window | Linux: loads in Reaper (2026-10-30). Windows: cross-built, tested under Wine only. See [docs/DESKTOP_VST3.md](docs/DESKTOP_VST3.md) |
+| **Rebuild as VST3** | Build a port from [mpc-vst-plugins](https://github.com/open-mpc/mpc-vst-plugins) source as a VST3, or a plugin made with the MPC Plugin Builder SDK, as a VST3 with its MPC tabs merged into one desktop window (presets, settings) | Linux: loads in Reaper with the earlier window (2026-10-30). The new window on Linux and Windows: offline and Wine only (2026-12-23). See [docs/DESKTOP_PANEL.md](docs/DESKTOP_PANEL.md), [docs/DESKTOP_VST3.md](docs/DESKTOP_VST3.md) |
 | **Host released plugins** | Run the released armv7/aarch64 `.so` unchanged, under an ARM JIT (dynarmic) inside a VST3 | Emulator: armv7 and aarch64 guests, Linux and Windows, `--check` verdicts ([docs/MPC_HOST.md](docs/MPC_HOST.md)) |
 | **OpenMPC Host (the hosted VST3)** | One VST3 that hosts one MPC plugin at a time and switches between them: the plugin's own skin at native size, Q-Link section (4 or 8 knobs, banks, skin pages), the stock Plugin Manager running on a simulated MPC | Windows x64: tested natively with scripted clicks (2026-11-08), not yet in a DAW (Ableton Live next). **[Download the Windows preview](https://github.com/open-mpc/mpc-vst-desktop/releases/tag/vst3-v0.1.0-preview)**. Design [docs/MPC_VST3_HOST.md](docs/MPC_VST3_HOST.md), handoff [docs/HANDOFF_VST3_HOST.md](docs/HANDOFF_VST3_HOST.md) |
 
@@ -22,11 +22,12 @@ another checkout, set `MPC_VST_PLUGINS=<path>`.
 ## Rebuild a port as a VST3
 
 ```sh
+tools/desktop_vst.sh <port>/vst.json | <SDK project> --test --windows   # convert, lay out, test, build in one go
 tools/build_vst3.sh <port>/vst.json [--install]   # <port>/build/vst3/<name>.vst3
 tools/test_vst3.sh <port>/vst.json                # offline test under ASan/UBSan
 ```
 
-Build the port's skin first with mpc-vst-plugins' `tools/build_port.sh` to get the skin editor.
+Build the port's skin first with mpc-vst-plugins' `tools/build_port.sh` to get the plugin window. Its layout: [docs/DESKTOP_PANEL.md](docs/DESKTOP_PANEL.md).
 
 ## Host prototype
 

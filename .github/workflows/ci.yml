@@ -25,7 +25,9 @@ jobs:
         if: matrix.plugins == 'main'
         run: git -C mpc-vst-plugins fetch -q --depth 1 origin main && git -C mpc-vst-plugins checkout -q FETCH_HEAD
       - name: Install
-        run: sudo apt-get update -q && sudo apt-get install -y -q libcairo2-dev libfreetype-dev libx11-dev
+        run: sudo apt-get update -q && sudo apt-get install -y -q libx11-dev xvfb python3-pil python3-numpy
+      - name: Desktop panel layout and light
+        run: python3 tools/test_desktop_panel.py
       - name: Desktop VST3 test (probe port)
         run: tools/test_vst3.sh mpc-vst-plugins/poc/songpos/vst.json
   mpc-host:

@@ -64,6 +64,12 @@ def convert(skin_dir, out_dir):
     lines = ["mpcskin\t1"]
     size = None
 
+    def picture(geo, dd, p, cond):
+        """An Image: still, or a filmstrip that follows a parameter (a switch's lever, a lamp, a drawing of the waveform)."""
+        if dd.get("imageType") == "FilmStrip" and p >= 0 and int(dd.get("numFrames") or 0) > 1:
+            return "film\t%s\tsrc=%s\tparam=%d\tframes=%d%s" % (geo, img(dd["image"]), p, int(dd["numFrames"]), cond)
+        return "img\t%s\tsrc=%s%s" % (geo, img(dd["image"]), cond)
+
     def img(name):
         images.add(name)
         return clean(name)
@@ -83,13 +89,18 @@ def convert(skin_dir, out_dir):
             geo = "x=%d\ty=%d\tw=%d\th=%d" % (x, y, w, h)
             if cd["type"] == "Image":
                 if cd["data"].get("image"):
-                    lines.append("img\t%s\tsrc=%s%s" % (geo, img(cd["data"]["image"]), cond))
+                    lines.append(picture(geo, cd["data"], remap(c).get(cd["data"].get("handleName", "Data"), -1), cond))
                 continue
             d = defs.get(cd["type"])
+            if d is None and cd["type"] in ("Button", "Label", "Knob"):   # written straight on the page (SDK skins): a component of one part
+                part = dict(c, bounds=dict(c["bounds"], bounds="0 0 %d %d" % (w, h), whenVisible="Always"))
+                part["componentData"] = dict(cd, data=dict(cd.get("data", {})))
+                d = {"componentsData": [part], "actions": [{"onAction": "Mouse Down", "handler": "Q-Link"}] if cd["type"] == "Knob" else []}
             if d is None:
                 continue
             params = remap(c)
             data_p = params.get("Data", -1)
+            taps = []      # every Button of the component (a drawn list has one per option)
             group = None   # the Button's (id, n, param) and rect, which say how a tap sets the value
             btn_rect = None
             value_rects = []   # value labels: one over the button takes the touch (shadow_skin.py, list rows)
@@ -103,13 +114,14 @@ def convert(skin_dir, out_dir):
                 dd = sd.get("data", {})
                 p = params.get(dd.get("handleName", "Data"), data_p)
                 if sd["type"] == "Image" and dd.get("image"):
-                    lines.append("img\t%s\tsrc=%s%s" % (sgeo, img(dd["image"]), cond))
+                    lines.append(picture(sgeo, dd, p, cond))
                 elif sd["type"] == "Knob" and dd.get("filmStrip"):
                     has_knob = True
                     lines.append("film\t%s\tsrc=%s\tparam=%d\tframes=%d%s" % (sgeo, img(dd["filmStrip"]), p, int(dd.get("numFrames") or 127), cond))
                 elif sd["type"] == "Button":
                     on, off = dd.get("onImage") or "", dd.get("offImage") or ""
                     bid, n = int(dd.get("buttonId", 1)), int(dd.get("numButtonsInGroup", 1))
+                    taps.append((sgeo, p, bid, n))
                     if group is None:
                         group, btn_rect = (bid, n, p), (sx, sy, sw, sh)
                     lines.append("btn\t%s\ton=%s\toff=%s\tparam=%d\tid=%d\tn=%d%s" % (sgeo, img(on) if on else "", img(off) if off else "", p, bid, n, cond))
@@ -117,11 +129,13 @@ def convert(skin_dir, out_dir):
                     ts = dd.get("textStyle", {})
                     just = ts.get("justification", "")
                     j = "c" if "horizontallyCentred" in just else "r" if "right" in just else "l"
-                    kind = "name" if dd.get("type") == "Name" else "value"
+                    if dd.get("type") == "Text":      # printed, no parameter's
+                        p = -1
+                    kind = "name" if dd.get("type") in ("Name", "Text") else "value"
                     if kind == "value":
                         value_rects.append((sx, sy, sw, sh))
                     lines.append("label\t%s\tparam=%d\tkind=%s\ttext=%s\tjust=%s\tupper=%d\tcolour=%s\tsize=%g\tstyle=%s%s" % (
-                        sgeo, p, kind, clean(cd.get("name", "")) if kind == "name" else "", j, int(ts.get("case") == "Upper Case"),
+                        sgeo, p, kind, clean(dd.get("text", "") if p < 0 and dd.get("type") == "Text" else cd.get("name", "")) if kind == "name" else "", j, int(ts.get("case") == "Upper Case"),
                         ts.get("colour", "ffffffff"), float(ts.get("font", {}).get("height", 20)), clean(ts.get("font", {}).get("style", "SemiBold")), cond))
             acts = {(a["onAction"], a["handler"]) for a in d.get("actions", [])}
             # On MPC a Button takes a touch itself (segments, popup options, toggles), unless a value label lies over it
@@ -132,7 +146,10 @@ def convert(skin_dir, out_dir):
             tap = ("Mouse Down", "Toggle Switch") in acts or (group is not None and not covered)
             if d.get("ignoreMousePresses"):
                 tap = False
-            if tap and (data_p >= 0 or group):
+            if tap and len({t[1:] for t in taps}) > 1:
+                for g, q, bid, n in taps:
+                    lines.append("hit\t%s\tparam=%d\tmode=%s\tid=%d\tn=%d%s" % (g, q, "radio" if n > 1 else "toggle", bid, n, cond))
+            elif tap and (data_p >= 0 or group):
                 bid, n, gp = group or (1, 1, data_p)
                 mode = "radio" if n > 1 else "toggle"
                 lines.append("hit\t%s\tparam=%d\tmode=%s\tid=%d\tn=%d%s" % (geo, gp, mode, bid, n, cond))

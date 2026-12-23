@@ -7,13 +7,13 @@
 # Every source is compiled with -DMPC_DESKTOP=1, so a port can leave out what only makes sense on a device (drawing on MPC's
 # screen, say). A MODULE_SUBDIR port gets that folder, empty, next to the .so in the bundle (where the engine looks for its data:
 # DrumGizmo's kits); --install keeps the files already in the installed bundle's folder.
-# The editor (wrapper/vst3_editor.c: the MPC skin in the plugin window) is built in when the port's skin has been built
-# (build_port.sh writes <vst.json folder>/build/skin/<vendor> - VST - <name>/, or set VST3_SKIN to a skin folder) and cairo,
-# FreeType and X11 are installed (pkg-config); otherwise the plugin has no editor and a DAW shows its generic one.
+# The editor (wrapper/vst3_editor.c: the MPC skin's tabs as one desktop panel, docs/DESKTOP_PANEL.md) is built in when the port's
+# skin has been built (build_port.sh writes <vst.json folder>/build/skin/<vendor> - VST - <name>/, or set VST3_SKIN to a skin
+# folder). The panel's layout is <vst.json folder>/desktop.json; without one, desktop_panel.py proposes one into build/ and lays it
+# out as a synth's panel (DESKTOP_LAYOUT=as-drawn: keeps the tabs' artwork); a first draft: copy it next to vst.json and edit it. On Linux it needs X11's development files (pkg-config x11).
 # VST3_TARGET=windows cross-builds a 64-bit Windows bundle (<name>.vst3/Contents/x86_64-win/<name>.vst3) with mingw-w64
 # (x86_64-w64-mingw32-gcc/g++); the engine, winpthreads and the C++ runtime are linked in statically, so the DLL stands alone.
-# No editor yet on Windows (a DAW shows its generic parameter view); --install is not supported there (copy the bundle to
-# %CommonProgramFiles%\VST3).
+# --install is not supported there (copy the bundle to %CommonProgramFiles%\VST3).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"   # this repo (mpc-vst-desktop)
 # mpc-vst-plugins: the engine contract, gen_vst.py, adapters and fonts. The pinned submodule, or MPC_VST_PLUGINS=<checkout>.
@@ -23,7 +23,12 @@ CFG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 eval "$(python3 "$MV/tools/gen_vst.py" "$CFG" --shell)"
 python3 "$MV/tools/gen_vst.py" "$CFG" --params-h
 ADAPTER_SRC=""
-[ -n "$ADAPTER" ] && ADAPTER_SRC="$MV/adapters/$ADAPTER/${ADAPTER}_engine.c"
+[ -n "$ADAPTER" ] && ADAPTER_SRC="$(ls "$HERE/adapters/$ADAPTER/${ADAPTER}_engine".c* "$MV/adapters/$ADAPTER/${ADAPTER}_engine".c* 2>/dev/null | head -1 || true)"
+if [ "$ADAPTER" = sdk ]; then   # a plugin made with the MPC Plugin Builder SDK (tools/sdk_vst.py)
+  SDK="$(cd "${MPC_SDK:-$MV/vendor/mpc-plugin-builder-sdk}" && pwd)"
+  [ -f "$SDK/framework/mpc_plugin.h" ] || { echo "the SDK is needed: git submodule update --init vendor/mpc-plugin-builder-sdk, or set MPC_SDK" >&2; exit 1; }
+  CFLAGS="-std=c++17 -I$SDK/framework -DVSTPluginMain=mpc_sdk_plugin_main $CFLAGS"
+fi
 CC=gcc; CXX=g++; STRIP=strip; PIC="-fPIC -fvisibility=hidden"
 if [ "${VST3_TARGET:-}" = windows ]; then
   T=x86_64-w64-mingw32
@@ -57,12 +62,13 @@ EDITOR_LIBS=""
 if [ -z "$SKIN" ]; then
   echo "editor: none (no built skin in $PORT/build/skin; run build_port.sh, or set VST3_SKIN)"
 elif [ "$ARCH" = x86_64-win ]; then
-  echo "editor: none (not on Windows yet)"
-elif ! pkg-config --exists cairo freetype2 x11; then
-  echo "editor: none (cairo, freetype2 and x11 development files are needed)"
+  EDITOR_CF="-DVST3_EDITOR"
+  EDITOR_LIBS="-lgdi32 -luser32 -lshell32 -lole32"
+elif ! pkg-config --exists x11; then
+  echo "editor: none (X11's development files are needed: libx11-dev)"
 else
-  EDITOR_CF="-DVST3_EDITOR $(pkg-config --cflags cairo freetype2 x11)"
-  EDITOR_LIBS="$(pkg-config --libs cairo freetype2 x11)"
+  EDITOR_CF="-DVST3_EDITOR $(pkg-config --cflags x11)"
+  EDITOR_LIBS="$(pkg-config --libs x11)"
 fi
 BUNDLE="$OUTDIR/$NAME.vst3"
 rm -rf "$OBJ" "$BUNDLE"
@@ -78,12 +84,19 @@ for f in $SOURCES; do
 done
 for f in "$HERE/wrapper/vst3_wrap.c" $ADAPTER_SRC; do
   o="$OBJ/$(basename "$f").o"
-  $CC $OPT -std=gnu11 $EDITOR_CF -I"$HERE/wrapper" -I"$MV/wrapper" -I"$PORT/build" -c "$f" -o "$o"
+  case "$f" in
+    *.cpp) $CXX $OPT -std=gnu++17 $CFLAGS -I"$HERE/wrapper" -I"$MV/wrapper" -I"$PORT/build" -c "$f" -o "$o" ;;
+    *) $CC $OPT -std=gnu11 $EDITOR_CF -I"$HERE/wrapper" -I"$MV/wrapper" -I"$PORT/build" -c "$f" -o "$o" ;;
+  esac
   OBJS="$OBJS $o"
 done
+if [ "$ADAPTER" = sdk ]; then   # mpc_resources.h finds the plugin's own files beside plugin.json, above the library
+  for f in plugin.json Content; do [ ! -e "$f" ] || cp -r "$f" "$BUNDLE/Contents/"; done
+fi
 if [ "$ARCH" = x86_64-win ]; then
+  LIBS="${LIBS_WIN:-$LIBS}"
   SO="$BUNDLE/Contents/$ARCH/$NAME.vst3"
-  $CXX -shared $LDSAN $OBJS $LIBS -static -lpthread -Wl,--no-undefined -o "$SO"
+  $CXX -shared $LDSAN $OBJS $LIBS $EDITOR_LIBS -static -lpthread -Wl,--no-undefined -o "$SO"
 else
   SO="$BUNDLE/Contents/$ARCH/$NAME.so"
   $CXX -shared -fPIC $LDSAN $OBJS $LIBS $EDITOR_LIBS -lpthread -Wl,--no-undefined -o "$SO"
@@ -91,9 +104,16 @@ fi
 [ -n "${VST3_SAN:-}" ] || $STRIP "$SO"
 SUBDIR="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("defines", {}).get("MODULE_SUBDIR", "").strip("\""))' "$CFG")"
 [ -z "$SUBDIR" ] || mkdir -p "$BUNDLE/Contents/$ARCH/$SUBDIR"
-if [ -n "$EDITOR_CF" ]; then   # the skin, flattened for the editor, and its fonts (SIL OFL: the licence goes with them)
+if [ -n "$EDITOR_CF" ]; then   # the panel, and its fonts (SIL OFL: the licence goes with them)
   RES="$BUNDLE/Contents/Resources/skin"
-  python3 "$HERE/tools/desktop_skin.py" "$SKIN" "$RES"
+  PLAN="$PORT/desktop.json"
+  if [ ! -f "$PLAN" ]; then
+    PLAN="$PORT/build/desktop.json"
+    python3 "$HERE/tools/desktop_panel.py" propose "$SKIN" "$PORT/build/params.h" "$PLAN"
+    [ "${DESKTOP_LAYOUT:-panel}" = as-drawn ] || python3 "$HERE/tools/desktop_panel.py" arrange "$SKIN" "$PORT/build/params.h" "$PLAN"
+    echo "panel: a first draft; to change it, copy $ROOT/$PLAN next to vst.json and edit it (docs/DESKTOP_PANEL.md)"
+  fi
+  python3 "$HERE/tools/desktop_panel.py" build "$SKIN" "$PORT/build/params.h" "$PLAN" "$RES"
   cp "$MV"/tools/html_art/fonts/TitilliumWeb-{Regular,SemiBold,Bold}.ttf "$MV/tools/html_art/fonts/OFL.txt" "$RES/"
 fi
 if [ "$ARCH" = x86_64-win ]; then
