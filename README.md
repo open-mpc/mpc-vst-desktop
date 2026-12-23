@@ -23,12 +23,6 @@ In a clone you already have: `git submodule update --init --recursive`. `mpc-vst
 
 Turns an MPC plugin you have the source of into a VST3 for Linux or Windows, and its tabbed touch-screen skin into one window.
 
-![Model-72 as a desktop VST3: its MPC tabs laid out as one synth panel](docs/images/desktop-panel/model-72.jpg)
-
-![Maze Voice, laid out the same way](docs/images/desktop-panel/maze-voice.jpg)
-
-(The plugin window's own drawing, rendered offline; the layouts are the automatic ones.)
-
 - **One panel, no tabs.** Every control is laid out afresh in modules, in the order the sound takes: oscillators, mixer, filter, envelopes; then
   modulation, voices, effects, output. One size, one light over the whole panel, the skin's own knobs and switches.
 - **Presets.** Previous / next, a searchable list, Save. Your own are ordinary `.vstpreset` files.
