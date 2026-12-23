@@ -64,6 +64,12 @@ def convert(skin_dir, out_dir):
     lines = ["mpcskin\t1"]
     size = None
 
+    def picture(geo, dd, p, cond):
+        """An Image: still, or a filmstrip that follows a parameter (a switch's lever, a lamp, a drawing of the waveform)."""
+        if dd.get("imageType") == "FilmStrip" and p >= 0 and int(dd.get("numFrames") or 0) > 1:
+            return "film\t%s\tsrc=%s\tparam=%d\tframes=%d%s" % (geo, img(dd["image"]), p, int(dd["numFrames"]), cond)
+        return "img\t%s\tsrc=%s%s" % (geo, img(dd["image"]), cond)
+
     def img(name):
         images.add(name)
         return clean(name)
@@ -83,7 +89,7 @@ def convert(skin_dir, out_dir):
             geo = "x=%d\ty=%d\tw=%d\th=%d" % (x, y, w, h)
             if cd["type"] == "Image":
                 if cd["data"].get("image"):
-                    lines.append("img\t%s\tsrc=%s%s" % (geo, img(cd["data"]["image"]), cond))
+                    lines.append(picture(geo, cd["data"], remap(c).get(cd["data"].get("handleName", "Data"), -1), cond))
                 continue
             d = defs.get(cd["type"])
             if d is None and cd["type"] in ("Button", "Label", "Knob"):   # written straight on the page (SDK skins): a component of one part
@@ -108,7 +114,7 @@ def convert(skin_dir, out_dir):
                 dd = sd.get("data", {})
                 p = params.get(dd.get("handleName", "Data"), data_p)
                 if sd["type"] == "Image" and dd.get("image"):
-                    lines.append("img\t%s\tsrc=%s%s" % (sgeo, img(dd["image"]), cond))
+                    lines.append(picture(sgeo, dd, p, cond))
                 elif sd["type"] == "Knob" and dd.get("filmStrip"):
                     has_knob = True
                     lines.append("film\t%s\tsrc=%s\tparam=%d\tframes=%d%s" % (sgeo, img(dd["filmStrip"]), p, int(dd.get("numFrames") or 127), cond))
