@@ -47,7 +47,7 @@ from PIL import Image, ImageDraw, ImageFont
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.environ.get("MPC_VST_PLUGINS") or os.path.join(TOOLS, "..", "mpc-vst-plugins")
 FONTS = os.path.join(PLUGINS, "tools", "html_art", "fonts")
-sys.path.insert(0, TOOLS)
+sys.path[:0] = [TOOLS, os.path.join(PLUGINS, "tools")]
 import desktop_light  # noqa: E402
 import desktop_skin  # noqa: E402
 
